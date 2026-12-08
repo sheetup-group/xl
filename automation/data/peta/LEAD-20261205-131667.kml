@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>LEAD-20261205-131667</name>
+    <Style id="lead"><IconStyle><Icon><href>http://maps.google.com/mapfiles/kml/paddle/red-circle.png</href></Icon></IconStyle></Style>
+    <Placemark>
+      <name>LEAD-20261205-131667</name>
+      <description><![CDATA[Building Latitude: -8.675412<br/>Building Longitude: 115.240793<br/>Diambil: 2026-12-05T20:08:45<br/><a href="https://www.google.com/maps?q=-8.675412,115.240793">Buka di Google Maps</a>]]></description>
+      <styleUrl>#lead</styleUrl>
+      <Point><coordinates>115.240793,-8.675412,0</coordinates></Point>
+    </Placemark>
+  </Document>
+</kml>

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Shim: flutter di mesin ini macet saat dipanggil (dyld hang), membuat maestro ikut macet.
+exit 1

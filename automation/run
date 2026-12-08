@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Command ringkas untuk automation.
+#
+# Pemakaian:
+#   run rmp -1                 -> 1 lead OPEN hari ini: isi form + foto + Kirim
+#   run rmp -1 --no-kirim      -> 1 lead, berhenti sebelum Kirim
+#   run rmp -3                 -> 3 lead OPEN hari ini (Kirim otomatis)
+#   run rmp --lead LEAD-...    -> lead tertentu (Kirim otomatis)
+#   run rmp --all              -> semua lead OPEN hari ini (Kirim manual)
+#   run rmp --all --kirim      -> semua lead OPEN + Kirim otomatis
+#
+# Opsi:
+#   -N            jumlah lead yang dieksekusi (mis. -1 = satu lead)
+#   --lead ID     pilih lead tertentu
+#   --all         semua lead OPEN
+#   --kirim       paksa tekan Kirim
+#   --no-kirim    jangan tekan Kirim
+#   --device ID   pilih perangkat (default: yang tersambung)
+set -euo pipefail
+
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TARGET="$(readlink "$SELF")"
+  case "$TARGET" in
+    /*) SELF="$TARGET" ;;
+    *) SELF="$(cd "$(dirname "$SELF")" && pwd)/$TARGET" ;;
+  esac
+done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+
+usage() {
+  cat <<'EOF'
+Command ringkas untuk automation.
+
+Pemakaian:
+  run rmp -1                 -> 1 lead OPEN hari ini: isi form + foto + Kirim
+  run rmp -1 --no-kirim      -> 1 lead, berhenti sebelum Kirim
+  run rmp -3                 -> 3 lead OPEN hari ini (Kirim otomatis)
+  run rmp --lead LEAD-...    -> lead tertentu (Kirim otomatis)
+  run rmp --all              -> semua lead OPEN hari ini (Kirim manual)
+  run rmp --all --kirim      -> semua lead OPEN + Kirim otomatis
+
+Opsi:
+  -N                jumlah lead yang dieksekusi (mis. -1 = satu lead)
+  --lead ID         pilih lead tertentu
+  --all             semua lead OPEN
+  --kirim           paksa tekan Kirim
+  --no-kirim        jangan tekan Kirim
+  --foto siang|malam  pilih jenis foto (default: otomatis dari jam)
+  --device ID       pilih perangkat (default: yang tersambung)
+  --dry-run         tampilkan rencana, tanpa menjalankan automation
+EOF
+}
+
+[ "${1:-}" = "rmp" ] || { usage; exit 1; }
+shift
+
+JUMLAH=""
+ALL=0
+LEAD=""
+KIRIM="${KIRIM:-auto}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -[0-9]*) JUMLAH="${1#-}"; shift ;;
+    --lead) LEAD="${2:?--lead butuh LEAD-ID}"; shift 2 ;;
+    --all) ALL=1; shift ;;
+    --kirim) KIRIM=1; shift ;;
+    --no-kirim) KIRIM=0; shift ;;
+    --foto) FOTO_MODE="${2:?--foto butuh siang|malam}"; export FOTO_MODE; shift 2 ;;
+    --device) DEVICE="${2:?--device butuh ID}"; export DEVICE; shift 2 ;;
+    --dry-run) DRY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Argumen tidak dikenal: $1" >&2; usage; exit 1 ;;
+  esac
+done
+
+if [ -n "$JUMLAH" ]; then
+  case "$JUMLAH" in
+    ''|*[!0-9]*|0) echo "Jumlah lead harus angka > 0, mis. -1" >&2; exit 1 ;;
+  esac
+fi
+
+# Default: -N atau --lead mengirim otomatis; --all tetap manual kecuali --kirim.
+if [ "$KIRIM" = "auto" ]; then
+  if [ "$ALL" = "1" ]; then KIRIM=0; else KIRIM=1; fi
+fi
+export KIRIM
+
+# Foto: jadwal bawaan hanya 10:00-16:00 (siang) dan 19:00-22:00 (malam).
+# Supaya satu command tetap jalan di jam lain, pilih mode terdekat dari jam
+# sekarang. Bisa dipaksa dengan --foto siang|malam atau FOTO_MODE.
+if [ -z "${FOTO_MODE:-}" ]; then
+  jam=$((10#$(date +%H)))
+  if [ "$jam" -ge 6 ] && [ "$jam" -lt 18 ]; then
+    export FOTO_MODE=siang
+  else
+    export FOTO_MODE=malam
+  fi
+fi
+
+cd "$DIR"
+
+if [ "${DRY:-0}" = "1" ]; then
+  echo "KIRIM=$KIRIM FOTO_MODE=$FOTO_MODE DEVICE=${DEVICE:-auto}"
+  if [ -n "$LEAD" ]; then
+    echo "rencana: rmp/visit-foto.sh $LEAD"
+  elif [ -n "$JUMLAH" ]; then
+    echo "rencana: rmp/foto-semua.sh --open --batas $JUMLAH"
+  else
+    echo "rencana: rmp/foto-semua.sh --open"
+  fi
+  exit 0
+fi
+
+if [ -n "$LEAD" ]; then
+  rmp/visit-foto.sh "$LEAD"
+elif [ -n "$JUMLAH" ]; then
+  rmp/foto-semua.sh --open --batas "$JUMLAH"
+elif [ "$ALL" = "1" ]; then
+  rmp/foto-semua.sh --open
+else
+  usage
+  exit 1
+fi

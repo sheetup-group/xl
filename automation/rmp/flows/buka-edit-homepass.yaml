@@ -1,0 +1,42 @@
+# Flow: MateLine X → XL Home → LEAD → Pending Saya → lead berstatus OPEN → halaman Visit To Customer
+# Berhenti di halaman lead. Tidak mengisi, menyimpan, atau menjawab izin apa pun.
+# Prasyarat: sudah login di MateLine (login tetap manual).
+#
+# Catatan: XLHome berjalan di WebView; Maestro bisa membaca teksnya.
+# Diuji di emulator Pixel 8 (1080x2400). Selector bertanda VERIFY belum dicek.
+appId: com.huawei.matelinex.mobile
+env:
+  # Kartu yang dipilih: default status OPEN (= masih pending), atau nomor LEAD tertentu dari run.sh
+  LEAD_ID: ${LEAD_ID || 'OPEN'}
+---
+# Aplikasi dibuka oleh run.sh (launchApp Maestro membuat koneksi adb putus).
+
+- runFlow: buka-pending-saya.yaml
+
+# Pilih kartu lead: cari status "OPEN" (atau nomor LEAD dari run.sh).
+# Lead berstatus VISITED tidak punya tombol Edit di halaman detailnya.
+# Ketuk badan kartu ("Region" di bawah judul), karena judulnya sendiri tidak bisa diketuk.
+- scrollUntilVisible:
+    element:
+      text: ${LEAD_ID}
+    direction: DOWN
+    timeout: 60000
+    visibilityPercentage: 50
+# Ketukan kadang meleset karena isi WebView terlambat terbaca: ulangi sampai halaman berikutnya terbuka.
+- repeat:
+    times: 3
+    while:
+      notVisible: "(Visit To Customer|Assignment Homepass Detail|Allow access to your geolocation.*)"
+    commands:
+      - tapOn:
+          text: "Region"
+          below: ${LEAD_ID}
+          index: 0
+      - extendedWaitUntil:
+          visible: "(Visit To Customer|Assignment Homepass Detail|Allow access to your geolocation.*)"
+          timeout: 8000
+          optional: true
+
+# Selesai. Lead OPEN membuka halaman "Visit To Customer" (form kunjungan).
+# Pop-up izin lokasi dijawab di buka-form-edit-homepass.yaml.
+- assertVisible: "(Visit To Customer|Assignment Homepass Detail|Allow access to your geolocation.*)"

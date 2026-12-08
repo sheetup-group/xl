@@ -1,0 +1,22 @@
+# Lanjutan dari buka-edit-homepass.yaml: di halaman "Visit To Customer",
+# jawab pop-up izin lokasi WebView dengan ALLOW supaya aplikasi membaca
+# koordinat GPS yang sudah diset per lead oleh gps.sh (lihat buka-kamera.sh).
+# PENTING: tombol "Kirim" ada tepat di atas "Edit Homepass" dan TIDAK boleh diketuk.
+appId: com.huawei.matelinex.mobile
+---
+- runFlow:
+    when:
+      visible: "Allow access to your geolocation.*"
+    commands:
+      # Label tombol di WebView bisa "ALLOW" atau "Allow"; pola ^...$ dipakai
+      # supaya tidak salah mengetuk judul pop-up ("Allow access to your ...").
+      - tapOn:
+          text: "^ALLOW$"
+          optional: true
+      - tapOn:
+          text: "^Allow$"
+          optional: true
+      - tapOn:
+          text: "^OK$"
+          optional: true
+# Tombol "Edit Homepass" diketuk oleh run.sh lewat OCR (posisi dari Maestro bisa usang di WebView ini).

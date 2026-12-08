@@ -1,0 +1,39 @@
+{
+ "dibuat": "2026-12-07T20:29:05",
+ "perangkat": "emulator-5554",
+ "layar": [
+  1080,
+  2400
+ ],
+ "alur": [
+  {
+   "layar": "Homepage MateLine",
+   "teks": "XL Home",
+   "titik": [
+    897,
+    930
+   ]
+  },
+  {
+   "layar": "Dashboard XL Home",
+   "teks": "LEAD",
+   "titik": [
+    909,
+    1239
+   ]
+  },
+  {
+   "layar": "Menu LEAD",
+   "teks": "Pending Saya",
+   "titik": [
+    170,
+    672
+   ]
+  },
+  {
+   "layar": "Daftar Pending Saya",
+   "teks": "LEAD-…",
+   "jumlah_kartu": 20
+  }
+ ]
+}

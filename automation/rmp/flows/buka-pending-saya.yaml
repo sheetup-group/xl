@@ -1,0 +1,39 @@
+# Flow: Homepage MateLine X → XL Home → LEAD → Pending Saya (daftar lead).
+# Dipakai oleh buka-edit-homepass.yaml dan run-semua.sh. Hanya navigasi.
+appId: com.huawei.matelinex.mobile
+---
+# Homepage MateLine: tile "XL Home" di bagian Alat
+- extendedWaitUntil:
+    visible: "XL Home"
+    timeout: 40000
+- tapOn: "XL Home"
+
+# Dashboard XL Home (WebView). Isinya kadang tidak terbaca oleh Maestro,
+# jadi: ketuk teks "LEAD" kalau terbaca, kalau tidak ketuk posisi tile LEAD
+# (baris pertama, kolom paling kanan). Ulangi sampai halaman LEAD terbuka.
+- repeat:
+    times: 4
+    while:
+      notVisible: "Assign Homepass"
+    commands:
+      - runFlow:
+          when:
+            visible: "LEAD"
+          commands:
+            - tapOn: "LEAD"
+      - runFlow:
+          when:
+            notVisible: "LEAD"
+          commands:
+            - tapOn:
+                point: "84%,50%"
+      - extendedWaitUntil:
+          visible: "Assign Homepass"
+          timeout: 6000
+          optional: true
+
+# Halaman LEAD → Pending Saya
+- tapOn: "Pending Saya"
+- extendedWaitUntil:
+    visible: 'LEAD-[0-9-]+'
+    timeout: 20000
