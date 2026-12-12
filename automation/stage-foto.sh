@@ -5,7 +5,7 @@
 #
 # Pemakaian:
 #   ./stage-foto.sh barcode          → pasang barcode attendance (barcode-asli.jpeg)
-#   ./stage-foto.sh auto             → foto acak Siang (10:00-16:00) / Malam (19:00-22:00)
+#   ./stage-foto.sh auto             → foto acak Siang (10:00-17:59) / Malam (18:00-22:00)
 #   ./stage-foto.sh siang            → paksa foto acak dari Siang Start 10.00
 #   ./stage-foto.sh malam            → paksa foto acak dari Malam Start 19.00
 #   ./stage-foto.sh path/ke/foto.jpg → pakai file gambar tertentu

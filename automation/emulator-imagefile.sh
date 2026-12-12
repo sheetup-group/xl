@@ -62,7 +62,8 @@ cek_login() {
     >/dev/null 2>&1 || true
   sleep 6
   if adb -s "$DEV" shell dumpsys window | grep -q "LoginIndexActivity"; then
-    echo "PERHATIAN: MateLine minta login ulang. Login manual dulu sebelum menjalankan visit-foto.sh."
+    echo "PERHATIAN: MateLine minta login. Worker akan login otomatis;"
+    echo "           manual: python3 tools/login.py login --device $DEV --email ..."
   else
     echo "MateLine siap (tidak minta login)."
   fi
@@ -114,7 +115,10 @@ if [ -z "$(qemu_pids)" ]; then
 fi
 
 echo "Menjalankan $AVD dengan kamera imagefile: $STAGE"
-EXTRA=(-no-snapshot-load -adb-path "$ANDROID_HOME/platform-tools/adb" -prop "persist.sys.usb.config=adb" -skip-adb-auth)
+# DNS eksplisit: resolver bawaan emulator kadang gagal (login MateLine
+# jadi "Unable to resolve host").
+DNS="${DNS_SERVER:-1.1.1.1,8.8.8.8}"
+EXTRA=(-no-snapshot-load -adb-path "$ANDROID_HOME/platform-tools/adb" -prop "persist.sys.usb.config=adb" -skip-adb-auth -dns-server "$DNS" -timezone "${TZ_WAKTU:-Asia/Makassar}")
 [ "${NO_SNAPSHOT_SAVE:-0}" = "1" ] && EXTRA+=(-no-snapshot-save)
 nohup "$ANDROID_HOME/emulator/emulator" -avd "$AVD" -gpu "$GPU" \
   -camera-back "imagefile:$STAGE" -camera-front "${CAMERA_FRONT:-none}" \

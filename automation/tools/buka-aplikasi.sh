@@ -7,6 +7,7 @@
 #
 # Pemakaian: tools/buka-aplikasi.sh [device]
 set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
 DEV="${1:-${DEVICE:-$(adb devices | awk 'NR>1 && $2=="device"{print $1; exit}')}}"
 [ -n "$DEV" ] || { echo "HP/emulator belum tersambung"; exit 1; }
 APP=com.huawei.matelinex.mobile
@@ -38,6 +39,15 @@ for coba in 1 2 3; do
     case "$FOKUS" in
       *LoginIndexActivity*)
         echo "MateLine minta login ulang: login manual dulu, lalu jalankan lagi."
+        exit 1
+        ;;
+      *GuideActivity*|*PrivacyStatementActivity*)
+        python3 "$HERE/login.py" skip-guide --device "$DEV" >/dev/null 2>&1 || true
+        sleep 2
+        continue
+        ;;
+      *MFAActivity*)
+        echo "MateLine minta MFA: login manual (kode OTP) dulu."
         exit 1
         ;;
       *temp1.main.MainActivity*)

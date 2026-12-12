@@ -46,10 +46,27 @@ DEFAULT_TOLERANCE = 1e-4
 # Versi "fit": kartu diskalakan agar QR utuh di kotak pandu kamera emulator.
 # Buat ulang dengan: python3 tools/barcode-fit.py
 DEFAULT_BARCODE = ROOT / "picture" / "barcode-bandung-fit.png"
-WIB_TZ = ZoneInfo("Asia/Jakarta")
-WINDOW_START_MIN = 7 * 60
-WINDOW_END_MIN = 8 * 60
-STATE_FILE = ROOT / "data" / "log" / "attendance-last-success.json"
+# Zona absensi: WITA (Asia/Makassar, UTC+8). Ganti lewat ABSEN_TZ kalau perlu.
+TZ_NAME = os.environ.get("ABSEN_TZ", "Asia/Makassar")
+TZ_ABSEN = ZoneInfo(TZ_NAME)
+
+
+def _menit_env(nama: str, bawaan: int) -> int:
+    """Baca jam "HH:MM" dari environment; kembalikan menit sejak tengah malam."""
+    try:
+        jam, menit = os.environ.get(nama, "").strip().split(":")[:2]
+        return int(jam) * 60 + int(menit)
+    except (ValueError, AttributeError):
+        return bawaan
+
+
+# Jendela absensi harian: 08:00-09:00 WITA (bisa digeser lewat ABSEN_MULAI/SELESAI).
+WINDOW_START_MIN = _menit_env("ABSEN_MULAI", 8 * 60)
+WINDOW_END_MIN = _menit_env("ABSEN_SELESAI", 9 * 60)
+WINDOW_LABEL = (f"{WINDOW_START_MIN // 60:02d}:{WINDOW_START_MIN % 60:02d}-"
+                f"{WINDOW_END_MIN // 60:02d}:{WINDOW_END_MIN % 60:02d}")
+STATE_FILE = Path(os.environ.get(
+    "ABSENSI_STATE", str(ROOT / "data" / "log" / "attendance-last-success.json")))
 
 ATTENDANCE_MENU_LABELS = (
     "attendance",
@@ -85,13 +102,13 @@ SUKSES_TEXTS = (
 )
 
 
-def now_wib(now: datetime.datetime | None = None) -> datetime.datetime:
-    """Kembalikan waktu saat ini dalam zona WIB (Asia/Jakarta)."""
+def now_lokal(now: datetime.datetime | None = None) -> datetime.datetime:
+    """Kembalikan waktu saat ini dalam zona absensi (default WITA, Asia/Makassar)."""
     if now is None:
-        return datetime.datetime.now(WIB_TZ)
+        return datetime.datetime.now(TZ_ABSEN)
     if now.tzinfo is None:
-        return now.replace(tzinfo=WIB_TZ)
-    return now.astimezone(WIB_TZ)
+        return now.replace(tzinfo=TZ_ABSEN)
+    return now.astimezone(TZ_ABSEN)
 
 
 def check_schedule_guard(
@@ -100,8 +117,8 @@ def check_schedule_guard(
     state_file: Path = STATE_FILE,
     force: bool = False,
 ) -> tuple[bool, dict]:
-    """Pastikan attendance hanya aktif 1x per hari antara 07:00-08:00 WIB."""
-    t = now_wib(now)
+    """Pastikan attendance hanya aktif 1x per hari di jendela WITA (08:00-09:00)."""
+    t = now_lokal(now)
     today = t.strftime("%Y-%m-%d")
     hhmm = t.strftime("%H:%M")
     minutes = t.hour * 60 + t.minute
@@ -110,9 +127,10 @@ def check_schedule_guard(
         return False, {
             "status": "skipped",
             "reason": "outside_window",
-            "wib_date": today,
-            "wib_time": hhmm,
-            "window": "07:00-08:00 WIB",
+            "tanggal": today,
+            "jam": hhmm,
+            "zona": TZ_NAME,
+            "window": f"{WINDOW_LABEL} {TZ_NAME}",
         }
 
     if not force and state_file.is_file():
@@ -124,12 +142,13 @@ def check_schedule_guard(
             return False, {
                 "status": "skipped",
                 "reason": "already_checked_in_today",
-                "wib_date": today,
-                "wib_time": hhmm,
+                "tanggal": today,
+                "jam": hhmm,
+                "zona": TZ_NAME,
                 "last_success": last,
             }
 
-    return True, {"wib_date": today, "wib_time": hhmm, "forced": force}
+    return True, {"tanggal": today, "jam": hhmm, "zona": TZ_NAME, "forced": force}
 
 
 def record_success(
@@ -138,11 +157,11 @@ def record_success(
     now: datetime.datetime | None = None,
     details: dict | None = None,
 ) -> dict:
-    """Simpan tanggal sukses check-in (WIB) agar tidak jalan dua kali di hari yang sama."""
-    t = now_wib(now)
+    """Simpan tanggal sukses check-in (zona absensi) agar tidak jalan dua kali di hari yang sama."""
+    t = now_lokal(now)
     payload = {
         "date": t.strftime("%Y-%m-%d"),
-        "timestamp_wib": t.isoformat(),
+        "timestamp": t.isoformat(),
         "lat": TARGET_LAT,
         "lon": TARGET_LON,
     }
@@ -501,7 +520,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_sched = sub.add_parser("check-schedule", help="Cek apakah jadwal 07:00-08:00 WIB & kuota 1x/hari terpenuhi")
+    p_sched = sub.add_parser("check-schedule", help="Cek apakah jadwal absensi (default 08:00-09:00 WITA) & kuota 1x/hari terpenuhi")
     p_sched.add_argument("--force", action="store_true")
 
     p_loc = sub.add_parser("ensure-location", help="Cek dan set lokasi GPS emulator")

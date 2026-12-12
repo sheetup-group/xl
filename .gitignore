@@ -1,0 +1,28 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Data runtime (berisi data pelanggan / kredensial)
+automation/data/rmp.db
+automation/data/rmp.db-*
+automation/data/secret.key
+automation/data/session.key
+automation/data/admin-password.txt
+automation/data/secrets/
+automation/data/devices/
+automation/data/run/
+automation/data/log/
+automation/data/foto/_stage/
+automation/data/foto/.stock.lock
+automation/data/peta/
+automation/devices.conf
+automation/picture/Pinterest/
+
+# Graph cache lokal
+graphify-out/
+automation/graphify-out/
+
+# Lock file runtime
+*.lock

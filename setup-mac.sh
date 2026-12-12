@@ -468,6 +468,11 @@ if ( cd "$ROOT/automation" && python3 -m unittest discover -s attendance -p 'tes
 else
   warn "Sebagian tes attendance gagal (biasanya tidak menghalangi setup)."
 fi
+if ( cd "$ROOT/automation" && python3 -m unittest discover -s web/tests -t . ); then
+  ok "Tes dashboard/antrian lulus"
+else
+  warn "Sebagian tes dashboard gagal; cek manual."
+fi
 
 if "$ROOT/automation/run" rmp -1 --dry-run >/dev/null 2>&1; then
   ok "Smoke test 'run rmp -1 --dry-run' lulus"
@@ -498,9 +503,17 @@ Langkah berikutnya:
        cd automation && rmp/run-semua.sh
   4. Absensi opsional:
        cd automation/attendance && ./schedule.sh install
+  5. Multi-user / multi-device (dashboard + antrian):
+       cd automation
+       cp devices.conf.example devices.conf
+       ./device-launcher.sh
+       ./web/start.sh all
+       open http://127.0.0.1:8787
+     Panduan: automation/web/README.md
 
 Catatan:
-  - Login MateLine tidak bisa diotomasi; login sekali secara manual.
+  - Login MateLine bisa diotomasi (email + password) setelah UI dikalibrasi
+    dengan `python3 tools/login.py probe`; verifikasi manual sekali.
   - Emulator memakai foto statis: JANGAN pakai untuk klaim kunjungan nyata.
   - Data lead/koordinat/foto/log bersifat sensitif; jangan di-commit/publikasikan.
 EOF

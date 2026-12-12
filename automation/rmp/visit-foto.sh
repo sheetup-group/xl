@@ -17,8 +17,9 @@
 #   ./visit-foto.sh LEAD-20261202-101485 ~/Downloads/rumah.jpg
 #   PREVIEW=1 ./visit-foto.sh LEAD-20261202-101485   # hanya buka kamera, tidak potret
 #   KIRIM=1 ./visit-foto.sh LEAD-20261202-101485     # isi + foto + tekan Kirim
-#   FOTO_PAKAI_ULANG=1 FOTO_MODE=malam ./visit-foto.sh LEAD-...  # boleh pakai
-#                                                    # ulang foto di "sudah dipakai"
+#   FOTO_MODE=malam ./visit-foto.sh LEAD-...   # pilih folder foto Malam
+#   (FOTO_PAKAI_ULANG masih diterima tetapi tidak berpengaruh: foto selalu
+#    diputar dan boleh dipakai ulang)
 set -euo pipefail
 FLOW_DIR="$(cd "$(dirname "$0")" && pwd)"
 AUTOMATION_DIR="$(cd "$FLOW_DIR/.." && pwd)"
@@ -36,9 +37,17 @@ DEV="${DEVICE:-$(adb devices | awk 'NR>1 && $2=="device"{print $1; exit}')}"
 [ -n "$DEV" ] || { echo "HP/emulator belum tersambung"; exit 1; }
 export DEVICE="$DEV"
 
+GPS_HOLD_PID=""
 cleanup_gps() {
   local rc=$?
   if [ "${GPS:-1}" = "1" ] && [ -x "$GPS_DIR/gps.sh" ]; then
+    # Penahan GPS dari segarkan_gps() tidak tercatat di file PID trigger,
+    # jadi matikan lewat PID-nya sendiri agar tidak menimpa lead berikutnya.
+    if [ -n "${GPS_HOLD_PID:-}" ]; then
+      kill "$GPS_HOLD_PID" >/dev/null 2>&1 || true
+      wait "$GPS_HOLD_PID" 2>/dev/null || true
+      GPS_HOLD_PID=""
+    fi
     "$GPS_DIR/gps.sh" --stop-tahan --device "$DEV" >/dev/null 2>&1 || true
   fi
   return "$rc"
@@ -47,9 +56,13 @@ trap cleanup_gps EXIT
 
 # Pastikan GPS masih di titik lead tepat sebelum Kirim (validasi app: radius
 # 25 m). Penahan GPS 150 detik bisa habis pada flow yang lambat.
+# Dijalankan di LATAR BELAKANG: hold 300 detik dulu memblokir flow ±5 menit
+# per lead sebelum kirim.py sempat jalan.
 segarkan_gps() {
-  if [ -x "$GPS_DIR/gps.sh" ]; then
-    "$GPS_DIR/gps.sh" "$LEAD" --device "$DEV" --tahan 300 >/dev/null 2>&1 || true
+  if [ "${GPS:-1}" = "1" ] && [ -x "$GPS_DIR/gps.sh" ]; then
+    "$GPS_DIR/gps.sh" "$LEAD" --device "$DEV" --tahan 300 >/dev/null 2>&1 &
+    GPS_HOLD_PID=$!
+    sleep 1   # beri waktu fix pertama sampai sebelum kirim.py OCR & menekan Kirim
   fi
 }
 
@@ -57,7 +70,7 @@ segarkan_gps() {
 #    (lihat stage-foto.sh). Foto lead berikutnya cukup menimpa file itu — tanpa restart.
 
 # 1. Siapkan foto untuk lead ini SEBELUM kamera dibuka.
-#    Default: override pakai foto acak Siang (10:00-16:00) / Malam (19:00-22:00).
+#    Default: override pakai foto acak Siang (10:00-17:59) / Malam (18:00-22:00).
 #    Set FOTO_SUMBER=csv untuk kembali membaca data/foto.csv.
 if [ -n "$FOTO" ]; then
   python3 tools/foto.py stage "$LEAD" --file "$FOTO"

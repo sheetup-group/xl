@@ -21,18 +21,15 @@ ditekan manual**.
 > sedang berjalan. Karena itu, perpindahan ke mode `imagefile` butuh satu kali
 > restart. Login dan data aplikasi tetap tersimpan.
 
-## Foto yang sudah dipakai
+## Rotasi foto (boleh dipakai ulang)
 
-Setiap foto dari `picture/Pinterest/Siang Start 10.00/` atau
-`Malam Start 19.00/` yang berhasil masuk staging **dipindahkan** ke subfolder
-`sudah dipakai/` di folder asalnya. Pemilihan foto hanya memindai folder utama
-(tidak rekursif), jadi foto yang sudah dipakai tidak akan terpilih lagi.
+Semua foto tetap di folder `Siang Start 10.00/` atau `Malam Start 19.00/`.
+Tidak ada lagi pemindahan ke subfolder `sudah dipakai/`.
 
-- Kalau semua foto di satu folder sudah habis, automation berhenti dengan
-  `GAGAL: tidak ada foto tersisa ... Tambahkan foto baru.`
-- Foto `--file` (manual) dan mode CSV tidak dipindahkan.
-- Nama file yang bentrok di folder `sudah dipakai/` diberi akhiran `-2`, `-3`,
-  dst.
+- Pemilihan memutar: foto yang paling jarang dipakai dipilih lebih dulu.
+- Foto yang dipakai lead sebelumnya tidak dipilih lagi selama ada pilihan lain.
+- Setelah semua foto terpakai sekali, rotasi kembali ke awal (boleh dipakai ulang).
+- Hitungan disimpan di `picture/Pinterest/.rotasi_foto.json`.
 
 ## 1. Siapkan data
 
@@ -200,7 +197,7 @@ otomatis aktif secara default; tambahkan `--no-kirim` bila ingin submit manual.
 
 Jenis foto dipilih otomatis dari jam: 06:00-17:59 memakai foto **Siang**,
 sisanya **Malam**. Ini menghindari error "di luar jadwal foto visit" saat
-menjalankan di luar 10:00-16:00 / 19:00-22:00. Paksa dengan `--foto siang`
+menjalankan di luar 10:00-17:59 / 18:00-22:00. Paksa dengan `--foto siang`
 atau `--foto malam`. Lihat rencana tanpa menjalankan apa pun:
 
 ```bash
@@ -274,6 +271,33 @@ Screenshot: `data/log/kamera-preview-lead-101485.png`,
 > Catatan: uji di atas meninggalkan draft berisi foto pada lead
 > `LEAD-20261202-101466`, `101484`, dan `101485`. Hapus/abaikan manual di app;
 > skrip ini tidak pernah menekan Kirim.
+
+## Kalau app berubah (bug opsi dropdown)
+
+Kadang app mengganti/menghilangkan opsi dropdown — mis. `Aspirasi Biaya` tidak
+lagi punya `201,000-210,000`, hanya sampai `141,000-150,000`, lalu
+`51,000-100,000`, `< 50,000`. Dulu ini menggagalkan seluruh lead.
+
+Flow sekarang:
+
+1. Opsi target dicari; bila tidak ada, otomatis pakai opsi cadangan
+   `ASPIRASI_CADANGAN` (default `< 50,000`). `Aspirasi Biaya` ternyata **wajib**
+   diisi: kalau kosong, app menolak Kirim dengan "lengkapi field mandatory".
+2. Bukti disimpan otomatis: `data/log/gagal-opsi-<field>-<LEAD>-<waktu>.png`
+   (dropdown masih terbuka) dan `.json` (hasil OCR).
+3. Rekap semua kejadian (lead, field, target, opsi yang terlihat, nilai yang
+   dipakai) masuk ke `data/log/bug-opsi-dropdown.csv` — lampirkan ini kalau
+   lapor bug ke tim app.
+4. `kirim.py` mengenali pesan "lengkapi field mandatory" dan langsung
+   menggagalkan lead (tanpa menunggu timeout 90 detik), plus menyimpan bukti.
+5. Ringkasan `foto-semua.sh` menampilkan `Bug opsi app: N lead`.
+6. Ganti nilai cadangan bila perlu (dipisah `|`, urut prioritas):
+
+   ```bash
+   ASPIRASI_CADANGAN="51,000-100,000|< 50,000" run rmp -17
+   ```
+
+Mau nilai utama lain? `ASPIRASI_BIAYA="141,000-150,000"`.
 
 ## Batasan
 

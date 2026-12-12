@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import fcntl
 import io
 import json
 import os
@@ -76,17 +77,34 @@ def norm_key(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", (s or "").strip().lower()).strip("_")
 
 
-def detect_live_stage() -> Path | None:
-    """File yang sedang dibaca emulator sebagai kamera belakang (-camera-back imagefile:...)."""
+def detect_live_stage(device: str | None = None) -> Path | None:
+    """File yang sedang dibaca emulator sebagai kamera belakang (-camera-back imagefile:...).
+
+    Kalau device/DEVICE diisi (mis. emulator-5556), cocokkan proses qemu dengan
+    -port yang sama, supaya beberapa emulator tidak saling tertukar.
+    """
     try:
-        out = subprocess.run(["ps", "-Ao", "command="], capture_output=True, text=True).stdout
+        out = subprocess.run(["ps", "-Ao", "command="], capture_output=True,
+                             text=True).stdout
     except OSError:
         return None
-    paths = re.findall(r"-camera-back\s+imagefile:(.+?)(?=\s+-[a-z]|$)", out, re.M)
-    if not paths:
-        return None
-    p = Path(paths[-1].strip().strip('"\''))
-    return p if p.is_absolute() else None
+    device = device or os.environ.get("DEVICE")
+    port = device.rsplit("-", 1)[-1] if device and device.startswith("emulator-") else None
+    lines = [l for l in out.splitlines() if "imagefile:" in l]
+    if port:
+        cocok = [l for l in lines if f"-port {port}" in l]
+        if cocok:
+            lines = cocok
+        elif len(lines) != 1:
+            return None
+    for line in lines:
+        m = re.search(r"-camera-back\s+imagefile:(.+?)(?=\s+-[a-z]|$)", line)
+        if not m:
+            continue
+        p = Path(m.group(1).strip().strip('"\''))
+        if p.is_absolute():
+            return p
+    return None
 
 
 def resolve_stage(explicit: Path | None) -> Path:
@@ -284,7 +302,7 @@ def resolve_schedule_folder(
     siang_dir: Path = SIANG_DIR,
     malam_dir: Path = MALAM_DIR,
 ) -> tuple[str, Path]:
-    """Tentukan folder foto Siang (10:00-16:00) atau Malam (19:00-22:00)."""
+    """Tentukan folder foto Siang (10:00-17:59) atau Malam (18:00-22:00)."""
     if force_mode:
         mode = force_mode.strip().lower()
         if mode == "siang":
@@ -295,38 +313,20 @@ def resolve_schedule_folder(
 
     t = parse_clock(time_override, now)
     minutes = t.hour * 60 + t.minute
-    if 10 * 60 <= minutes <= 16 * 60:
+    if 10 * 60 <= minutes <= 17 * 60 + 59:
         return "siang", siang_dir
-    if 19 * 60 <= minutes <= 22 * 60:
+    if 18 * 60 <= minutes <= 22 * 60:
         return "malam", malam_dir
     raise SystemExit(
         f"GAGAL: jam {t.strftime('%H:%M')} di luar jadwal foto visit "
-        "(Siang 10:00-16:00, Malam 19:00-22:00). "
+        "(Siang 10:00-17:59, Malam 18:00-22:00). "
         "Pakai FOTO_MODE=siang|malam (atau --waktu) untuk memaksa."
     )
 
 
 def used_dir(folder: Path) -> Path:
-    """Folder tempat foto yang sudah terpakai dipindahkan."""
-    d = folder / USED_DIRNAME
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def move_to_used(src: Path) -> Path:
-    """Pindahkan foto terpakai ke <folder>/sudah dipakai/ supaya tidak terpilih lagi.
-
-    Pemindaian foto hanya melihat isi folder utama (tidak rekursif), jadi foto
-    yang sudah dipindah otomatis tidak ikut dipilih. Nama bentrok diberi akhiran.
-    """
-    dest_dir = used_dir(src.parent)
-    dest = dest_dir / src.name
-    n = 2
-    while dest.exists():
-        dest = dest_dir / f"{src.stem}-{n}{src.suffix}"
-        n += 1
-    shutil.move(str(src), str(dest))
-    return dest
+    """Folder lama untuk foto terpakai (tidak dipakai lagi; hanya kompatibilitas)."""
+    return folder / USED_DIRNAME
 
 
 def image_files(folder: Path) -> list[Path]:
@@ -351,57 +351,48 @@ def write_rotation(path: Path, data: dict) -> None:
 def pick_random_photo(folder: Path, state_file: Path = LAST_PICK_PATH, *,
                       pakai_ulang: bool = False,
                       rotation_file: Path | None = None) -> tuple[Path, bool]:
-    """Pilih satu file gambar dari folder utama, hindari mengulang foto terakhir.
+    """Pilih foto berikutnya dengan rotasi; foto boleh dipakai ulang.
 
-    Foto yang sudah dipakai ada di subfolder "sudah dipakai" dan tidak ikut
-    dipindai (iterdir hanya satu level) — kecuali pakai_ulang=True: foto yang
-    sudah dipakai ikut dipilih lagi. Dengan pakai_ulang, pemilihan memutar
-    paling jarang dipakai supaya 17 lead tidak memakai foto yang sama berulang.
+    Semua foto di folder (Siang/Malam) ikut diputar: yang paling jarang dipakai
+    dipilih lebih dulu, dan foto yang dipakai lead sebelumnya tidak dipilih lagi
+    selama masih ada pilihan lain. Foto tidak dipindahkan ke mana-mana.
 
-    Return (path, dipakai_ulang).
+    `pakai_ulang` dipertahankan agar pemanggil lama tetap jalan (tidak berpengaruh).
+    Return (path, dipakai_ulang=False).
     """
     if not folder.is_dir():
         raise SystemExit(f"GAGAL: folder foto tidak ditemukan: {folder}")
     files = image_files(folder)
-    used = image_files(used_dir(folder)) if pakai_ulang else []
-    if not files and not used:
+    if not files:
         raise SystemExit(
-            f"GAGAL: tidak ada foto di {folder} "
-            f"(folder '{USED_DIRNAME}' juga kosong). Tambahkan foto baru."
+            f"GAGAL: tidak ada foto di {folder}. Tambahkan foto baru."
         )
 
     last = None
     if state_file.is_file():
         last = state_file.read_text(encoding="utf-8", errors="ignore").strip()
 
-    if pakai_ulang:
-        rot_path = rotation_file or folder.parent / ".rotasi_foto.json"
-        rotation = read_rotation(rot_path)
-        hitung = rotation.get(folder.name, {})
-        pool = files + used
-        min_hit = min(hitung.get(p.name, 0) for p in pool)
-        pool = [p for p in pool if hitung.get(p.name, 0) == min_hit]
-        if len(pool) > 1 and last:
-            pool = [p for p in pool if str(p) != last] or pool
-        chosen = random.choice(pool)
-        hitung[chosen.name] = hitung.get(chosen.name, 0) + 1
-        rotation[folder.name] = hitung
-        write_rotation(rot_path, rotation)
-        dipakai_ulang = chosen.parent.name == USED_DIRNAME
-    else:
-        pool = [p for p in files if str(p) != last] if len(files) > 1 and last else files
-        chosen = random.choice(pool)
-        dipakai_ulang = False
+    rot_path = rotation_file or folder.parent / ".rotasi_foto.json"
+    rotation = read_rotation(rot_path)
+    hitung = rotation.get(folder.name, {})
+    min_hit = min(hitung.get(p.name, 0) for p in files)
+    pool = [p for p in files if hitung.get(p.name, 0) == min_hit]
+    if len(pool) > 1 and last:
+        pool = [p for p in pool if str(p) != last] or pool
+    chosen = random.choice(pool)
+    hitung[chosen.name] = hitung.get(chosen.name, 0) + 1
+    rotation[folder.name] = hitung
+    write_rotation(rot_path, rotation)
 
     state_file.parent.mkdir(parents=True, exist_ok=True)
     state_file.write_text(str(chosen), encoding="utf-8")
-    return chosen, dipakai_ulang
+    return chosen, False
 
 
-def stage(lead_id: str, csv_path: Path, stage_path: Path, explicit: str | None,
-          no_normalize: bool, max_px: int, *, auto_waktu: bool = False,
-          waktu: str | None = None, jam: str | None = None,
-          pakai_ulang: bool = False) -> dict:
+def _stage(lead_id: str, csv_path: Path, stage_path: Path, explicit: str | None,
+           no_normalize: bool, max_px: int, *, auto_waktu: bool = False,
+           waktu: str | None = None, jam: str | None = None,
+           pakai_ulang: bool = False) -> dict:
     mode = "csv"
     dipakai_ulang = False
     if explicit:
@@ -447,13 +438,9 @@ def stage(lead_id: str, csv_path: Path, stage_path: Path, explicit: str | None,
     os.chmod(tmp, 0o644)
     os.replace(tmp, stage_path)
 
-    # Foto dari folder Siang/Malam baru dianggap "sudah dipakai" setelah
-    # berhasil masuk staging. Dengan begitu kegagalan unduh/konversi tidak
-    # menghabiskan foto. Foto yang memang sudah berada di "sudah dipakai"
-    # (mode pakai_ulang) tidak dipindah lagi.
+    # Foto tidak dipindahkan lagi: semua foto tetap di folder Siang/Malam dan
+    # diputar ulang (lead berikutnya memakai foto berbeda).
     dipindah = None
-    if mode in ("siang", "malam") and not dipakai_ulang:
-        dipindah = move_to_used(Path(source))
 
     return {
         "lead_id": lead_id,
@@ -466,6 +453,23 @@ def stage(lead_id: str, csv_path: Path, stage_path: Path, explicit: str | None,
         "dimensi": f"{dims[0]}x{dims[1]}" if dims else None,
         "baris": row or None,
     }
+
+
+def stage(*args, **kwargs):
+    """Pilih + stage foto di bawah lock stok bersama.
+
+    Banyak emulator memakai folder stok yang sama (picture/Pinterest). Tanpa
+    lock, dua device bisa memilih foto yang sama pada saat yang sama karena
+    hitungan rotasi (".rotasi_foto.json") dibaca lalu ditulis bersamaan.
+    """
+    lock_path = ROOT / "data" / "foto" / ".stock.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            return _stage(*args, **kwargs)
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def sheet_csv_url(url: str) -> str:
@@ -517,7 +521,7 @@ def main() -> None:
                        help="file staging kamera emulator (default: ikuti -camera-back emulator)")
         p.add_argument("--file", help="pakai file lokal ini, abaikan CSV")
         p.add_argument("--auto-waktu", action="store_true",
-                       help="pilih acak dari Siang Start 10.00 (10:00-16:00) / Malam Start 19.00 (19:00-22:00)")
+                       help="pilih acak dari Siang Start 10.00 (10:00-17:59) / Malam Start 19.00 (18:00-22:00)")
         p.add_argument("--waktu", choices=("siang", "malam"),
                        help="paksa pilih folder siang atau malam")
         p.add_argument("--jam", help="override jam (HH:MM) untuk pengujian jadwal")
@@ -527,7 +531,7 @@ def main() -> None:
                        help="sisi terpanjang maksimum (default 2400)")
         p.add_argument("--pakai-ulang", action="store_true",
                        default=os.environ.get("FOTO_PAKAI_ULANG", "") == "1",
-                       help="ikut pilih foto di folder 'sudah dipakai' (diputar, tidak dipindah lagi)")
+                       help="diabaikan; semua foto di folder kini diputar otomatis")
     args = ap.parse_args()
 
     if args.cmd == "sync-sheet":

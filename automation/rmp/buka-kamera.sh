@@ -77,7 +77,7 @@ if [ "${GPS:-1}" = "1" ]; then
   "$GPS_DIR/trigger.sh" "$LEAD" \
     --device "$DEV" \
     --status "$LEAD_STATUS" \
-    --tunggu "${GPS_TUNGGU:-8}" \
+    --tunggu "${GPS_TUNGGU:-2}" \
     --tahan "${GPS_TAHAN:-150}" || rc=$?
   case "$rc" in
     0)

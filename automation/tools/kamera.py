@@ -176,28 +176,61 @@ def simpan_png(device: str, path: Path) -> None:
 def cari_kolom_foto(device: str, max_screens: int = 20) -> tuple[dict, int | None]:
     """Gulir form "Visit To Customer" sampai kolom "Foto Lokasi" terlihat.
 
+    Menggulir ke bawah dulu; kalau tidak ketemu / layar mentok, menggulir ke
+    atas. Ini menangani form yang posisinya sudah melewati kolom foto (mis.
+    setelah kembali dari kamera atau setelah form panjang).
     Return (label OCR, jumlah foto) — jumlah None kalau angka N/5 tidak terbaca.
     """
-    for _ in range(max_screens):
-        items = ocr_items(device)
-        lab = next((i for i in items
-                    if i["text"].strip().lower().startswith("foto lokasi")
-                    and 250 < i["y"] < 1900), None)
-        if lab:
-            count, _ = hitung_foto(items)
-            return lab, count
-        teks = {i["text"].strip() for i in items}
-        header = next((i for i in items if i["text"].strip() == "Form Customer"), None)
-        if header and not any(t.startswith("Nama Depan") for t in teks):
-            # Bagian "Form Customer" masih tertutup: buka dulu.
-            hx = header["x"] + header["w"] // 2
-            hy = header["y"] + header["h"] // 2
-            pastikan_jauh_dari_kirim(items, hx, hy)
-            adb(device, "shell", "input", "tap", str(hx), str(hy))
-            time.sleep(2)
-            continue
-        adb(device, "shell", "input", "swipe", "540", "1800", "540", "1000", "400")
-        time.sleep(1.2)
+    def label_foto(items):
+        return next((i for i in items
+                     if i["text"].strip().lower().startswith("foto lokasi")), None)
+
+    for arah in ("turun", "naik"):
+        terakhir = None
+        diam = 0
+        for _ in range(max_screens):
+            items = ocr_items(device)
+            lab = label_foto(items)
+            if lab:
+                if lab["y"] > 1750:
+                    # Terlalu dekat dasar layar: geser konten sedikit ke atas
+                    # supaya kotak kamera di bawah label ikut terlihat.
+                    adb(device, "shell", "input", "swipe",
+                        "540", "1700", "540", "1300", "400")
+                    time.sleep(0.6)
+                    items = ocr_items(device)
+                    lab = label_foto(items) or lab
+                count, _ = hitung_foto(items)
+                return lab, count
+
+            teks = {i["text"].strip() for i in items}
+            header = next((i for i in items
+                           if i["text"].strip() == "Form Customer"), None)
+            if header and not any(t.startswith("Nama Depan") for t in teks):
+                # Bagian "Form Customer" masih tertutup: buka dulu.
+                hx = header["x"] + header["w"] // 2
+                hy = header["y"] + header["h"] // 2
+                pastikan_jauh_dari_kirim(items, hx, hy)
+                adb(device, "shell", "input", "tap", str(hx), str(hy))
+                time.sleep(2)
+                continue
+
+            # Layar tidak berubah dua kali: sudah mentok, pindah arah.
+            if teks == terakhir:
+                diam += 1
+                if diam >= 2:
+                    break
+            else:
+                diam = 0
+            terakhir = teks
+
+            if arah == "turun":
+                adb(device, "shell", "input", "swipe",
+                    "540", "1800", "540", "1000", "400")
+            else:
+                adb(device, "shell", "input", "swipe",
+                    "540", "1000", "540", "1800", "400")
+            time.sleep(1.0)
     raise SystemExit("GAGAL: kolom Foto Lokasi tidak ditemukan")
 
 

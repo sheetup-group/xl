@@ -10,7 +10,7 @@
 #   3. Buka MateLine -> menu Attendance -> Check In.
 #
 # Pemakaian:
-#   ./attendance.sh               # aktif 1x/hari antara 07:00-08:00 WIB
+#   ./attendance.sh               # aktif 1x/hari antara 08:00-09:00 WITA
 #   FORCE=1 ./attendance.sh       # paksa jalan di luar jam / ulang hari ini
 #   PREVIEW=1 ./attendance.sh     # hanya sampai halaman Attendance, tidak menekan Check In
 #   SIMPAN=1 ./attendance.sh      # simpan screenshot ke data/log/attendance-*.png
@@ -57,7 +57,7 @@ fi
 # Buat ulang dengan: python3 tools/barcode-fit.py
 BARCODE="${BARCODE:-$AUTOMATION_DIR/picture/barcode-bandung-fit.png}"
 
-# 0. Guard jadwal: hanya aktif 1x/hari di antara 07:00-08:00 WIB (kecuali PREVIEW=1 / FORCE=1).
+# 0. Guard jadwal: hanya aktif 1x/hari di antara 08:00-09:00 WITA (kecuali PREVIEW=1 / FORCE=1).
 if [ "${PREVIEW:-0}" != "1" ]; then
   SCHED_ARGS=()
   [ "${FORCE:-0}" = "1" ] && SCHED_ARGS+=("--force")

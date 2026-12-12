@@ -94,6 +94,8 @@ def _kirim(device: str, lead: str | None = None, timeout: int = 90) -> dict:
                 "alasan": "tombol Kirim tidak ditemukan"}
 
     ketuk(device, tombol)
+    mulai = time.time()
+    percobaan = 1
 
     # Polling cepat: konfirmasi "Berhasil di submit" biasanya muncul < 15 detik.
     # Timeout tetap 90 detik supaya submit lambat tidak dianggap gagal.
@@ -108,6 +110,13 @@ def _kirim(device: str, lead: str | None = None, timeout: int = 90) -> dict:
                 ketuk(device, close)
             return {"lead_id": lead, "status": "terkirim",
                     "konfirmasi": "Berhasil di submit"}
+
+        # App menolak submit: masih ada field mandatory yang kosong.
+        if cari(items, "field mandatory") or cari(items, "lengkapi field"):
+            ak.simpan_bukti(device, f"kirim-{lead or 'lead'}-mandatory", items)
+            return {"lead_id": lead, "status": "gagal",
+                    "alasan": "app minta field mandatory dilengkapi; "
+                              "isian automation belum lengkap"}
 
         # Submit ditolak karena koordinat lokasi kosong.
         if cari(items, "tidak ditemukan") and cari(items, "lokasi"):
@@ -141,6 +150,17 @@ def _kirim(device: str, lead: str | None = None, timeout: int = 90) -> dict:
             if cari(items, "pending saya") and not cari(items, "kirim", tepat=True):
                 return {"lead_id": lead, "status": "terkirim",
                         "konfirmasi": "kembali ke daftar"}
+
+        # Tombol Kirim tidak merespons (tap meleset / halaman bergeser):
+        # tekan ulang maksimal 2x, hanya kalau masih di form dan tidak sedang
+        # "processing" — supaya tidak dobel submit.
+        if (percobaan < 3 and time.time() - mulai > 20 * percobaan
+                and cari(items, "processing") is None):
+            ulang = cari(items, "kirim", tepat=True)
+            if ulang:
+                ketuk(device, ulang)
+                percobaan += 1
+                continue
 
         time.sleep(0.8)
 

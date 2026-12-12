@@ -1,0 +1,14 @@
+{
+  "login_steps": [
+    {"tap": "Email", "type": "{email}"},
+    {"tap": "Password", "type": "{password}"},
+    {"tap": "Login", "sleep": 2}
+  ],
+  "logout_steps": [
+    {"tap": "Profil", "sleep": 1},
+    {"tap": "Keluar", "sleep": 1}
+  ],
+  "logout_mode": "ui",
+  "login_timeout": 60,
+  "home_labels": ["XL Home", "Pending Saya", "Homepage"]
+}

@@ -32,6 +32,7 @@ Pemakaian:
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime
 import json
 import os
@@ -43,6 +44,10 @@ from pathlib import Path
 import ambil_koordinat as ak
 
 BUG_LOG = Path(__file__).resolve().parent.parent / "data" / "log" / "bug-result-info.csv"
+# Kejadian opsi dropdown yang hilang/berubah (bug app). Dipakai untuk memutuskan
+# nilai cadangan dan bahan laporan ke tim aplikasi.
+BUG_OPSI_LOG = Path(__file__).resolve().parent.parent / "data" / "log" / "bug-opsi-dropdown.csv"
+LEAD_ID: str | None = None
 
 NAMA_DEPAN = os.environ.get("NAMA_DEPAN", "No Cst")
 # Hanya dipakai kalau field layanan masih kosong. Automation tidak pernah
@@ -53,6 +58,16 @@ ASPIRASI = os.environ.get("ASPIRASI_BIAYA", "201,000-210,000")
 # supaya nilai dari catatan manual tetap dikenali.
 ASPIRASI_ALIASES = [
     x for x in os.environ.get("ASPIRASI_ALIAS", "201.000-210.000").split("|") if x
+]
+# Kalau app tidak lagi menawarkan target (mis. daftar opsi berubah jadi
+# "…-150,000" lalu "51,000-100,000"), pakai opsi cadangan ini. Isi beberapa
+# opsi dipisah "|", mis. ASPIRASI_CADANGAN="< 50,000|51,000-100,000".
+# Default "< 50,000": opsi yang dipakai lead yang sudah terkirim, dan Aspirasi
+# ternyata WAJIB diisi saat Kirim (kalau kosong app menolak: "lengkapi field
+# mandatory"). Override lewat env kalau butuh nilai lain.
+ASPIRASI_CADANGAN = [
+    x for x in os.environ.get("ASPIRASI_CADANGAN", "< 50,000").split("|")
+    if x.strip()
 ]
 RESULT_TARGET = os.environ.get("RESULT_TARGET", "Belum Bersedia")
 # Kalau suatu saat app punya opsi "Belum tersedia", itu tetap dikenali.
@@ -92,6 +107,38 @@ BIAYA_ALIASES = [
 
 # Teks bantuan kecil di bawah field; bukan nilai isian.
 BUKAN_NILAI = {"mandatory", "clear", "change", "kirim", "wajib diisi"}
+
+
+# Padanan jawaban ya/tidak. App kadang memakai "Tidak"/"Belum Pernah"
+# walaupun data kita "No" (atau sebaliknya).
+ALIAS_NO = [x for x in os.environ.get(
+    "NO_ALIAS", "No|Tidak|Tidak Pernah|Belum|Belum Pernah|Bukan"
+).split("|") if x]
+ALIAS_YES = [x for x in os.environ.get(
+    "YES_ALIAS", "Yes|Ya|Sudah|Pernah|Sudah Pernah"
+).split("|") if x]
+
+
+def dengan_alias(targets: list[str]) -> list[str]:
+    """Tambahkan padanan ya/tidak supaya dropdown tetap bisa diisi.
+
+    Contoh: target "No" juga mencari "Tidak"/"Belum Pernah"; target "Yes"
+    juga mencari "Ya"/"Sudah".
+    """
+    hasil = list(targets)
+    for t in targets:
+        n = norm(t)
+        if n in ("no", "tidak", "tidak pernah", "belum", "belum pernah"):
+            hasil += ALIAS_NO
+        elif n in ("yes", "ya", "sudah", "pernah"):
+            hasil += ALIAS_YES
+    keluar, terlihat = [], set()
+    for t in hasil:
+        k = norm(t)
+        if k and k not in terlihat:
+            terlihat.add(k)
+            keluar.append(t)
+    return keluar
 
 
 def norm(text: str) -> str:
@@ -347,8 +394,107 @@ def fill_text(device: str, prefixes: tuple[str, ...], value: str) -> str:
     return "diisi"
 
 
+def _teks(items: list[dict]) -> set[str]:
+    return {norm(i["text"]) for i in items if (i.get("text") or "").strip()}
+
+
+def cari_kandidat(items: list[dict], lab: dict, targets: list[str]) -> list[tuple[dict, str]]:
+    kandidat = []
+    for target in targets:
+        for it in items:
+            if norm(it["text"]) != norm(target):
+                continue
+            # Jangan memilih label field itu sendiri.
+            if it["y"] == lab["y"] and it["x"] == lab["x"]:
+                continue
+            kandidat.append((it, target))
+    return kandidat
+
+
+def _jumlah_window(device: str) -> int:
+    out = ak.adb(device, "shell", "dumpsys", "window", "windows")
+    if isinstance(out, bytes):
+        out = out.decode("utf-8", "ignore")
+    return (out or "").count("Window #")
+
+
+def _cari_opsi(device: str, lab: dict, targets: list[str]):
+    items = screen(device)
+    kandidat = cari_kandidat(items, lab, targets)
+    return items, kandidat
+
+
+def buka_dropdown(device: str, items: list[dict], lab: dict,
+                  targets: list[str], agresif: bool = False
+                  ) -> tuple[list[dict], list[tuple[dict, str]], bool]:
+    """Buka dropdown dengan tangga pemulihan (bug app WebView).
+
+    Langkah dicoba berurutan; berhenti di langkah pertama yang memunculkan
+    opsi. `agresif` (fase BUG) menambah long-press dan percobaan ulang.
+    """
+    awal_window = _jumlah_window(device)
+    tinggi = int(lab.get("h") or 40)
+    x_tengah = 540
+    y_kotak = lab["y"] + tinggi + 60
+    y_panah = lab["y"] + tinggi + 45
+
+    def cek(sabar: float = 2.5):
+        batas = time.time() + sabar
+        while time.time() < batas:
+            time.sleep(0.5)
+            baru, kandidat = _cari_opsi(device, lab, targets)
+            if kandidat:
+                return baru, kandidat, True
+        return None, [], False
+
+    def coba(aksi, sabar: float = 2.5):
+        aksi()
+        return cek(sabar)
+
+    # 1. satu tap di kotak
+    hasil = coba(lambda: (guard_tap(items, x_tengah, y_kotak),
+                          tap(device, x_tengah, y_kotak)))
+    if hasil[1]:
+        return hasil
+    # 2. tap panah kanan
+    hasil = coba(lambda: tap(device, 980, y_panah))
+    if hasil[1]:
+        return hasil
+    # 3. tap label lalu kotak
+    hasil = coba(lambda: (tap(device, x_tengah, lab["y"] + tinggi // 2),
+                          time.sleep(0.3),
+                          tap(device, x_tengah, y_kotak)))
+    if hasil[1]:
+        return hasil
+    # 4. keyboard: fokus + DPAD_CENTER
+    hasil = coba(lambda: (tap(device, x_tengah, y_kotak),
+                          time.sleep(0.4),
+                          ak.adb(device, "shell", "input", "keyevent", "23")))
+    if hasil[1]:
+        return hasil
+
+    if agresif:
+        # 5. long-press kotak
+        hasil = coba(lambda: ak.adb(
+            device, "shell", "input", "swipe", str(x_tengah), str(y_kotak),
+            str(x_tengah), str(y_kotak), "700"), sabar=3.0)
+        if hasil[1]:
+            return hasil
+        # 6. tap kotak dua kali dengan jeda (select butuh fokus dulu)
+        hasil = coba(lambda: (tap(device, x_tengah, y_kotak),
+                              time.sleep(0.8),
+                              tap(device, x_tengah, y_kotak)), sabar=3.0)
+        if hasil[1]:
+            return hasil
+
+    # popup terdeteksi lewat window baru walau teks belum terbaca?
+    items_baru = screen(device)
+    popup = _jumlah_window(device) > awal_window or _teks(items_baru) != _teks(items)
+    return items_baru, [], popup
+
+
 def fill_dropdown(device: str, prefixes: tuple[str, ...], targets: list[str],
-                  result: bool = False) -> str:
+                  result: bool = False, wajib: bool = True) -> str:
     items, lab = scroll_down_to(device, prefixes, result=result)
     if keyboard_shown(device):
         hide_keyboard(device)
@@ -361,24 +507,38 @@ def fill_dropdown(device: str, prefixes: tuple[str, ...], targets: list[str],
         return "dilewati"
 
     items, lab = refresh_label(device, prefixes, result=result)
-    tap_box(device, items, lab)
-    time.sleep(1.2)
+    # Cari target asli dulu, lalu padanannya (No -> Tidak/Belum Pernah, dst.).
+    items, kandidat, popup = buka_dropdown(
+        device, items, lab, dengan_alias(targets),
+        agresif=os.environ.get("RMP_BUG_LADDER") == "1")
 
-    items = screen(device)
-    kandidat = []
-    for target in targets:
-        for it in items:
-            if norm(it["text"]) != norm(target):
-                continue
-            # Jangan memilih label field itu sendiri.
-            if it["y"] == lab["y"] and it["x"] == lab["x"]:
-                continue
-            kandidat.append((it, target))
     if not kandidat:
-        # Tutup popup dengan back supaya tidak ada tap liar, lalu laporkan.
-        ak.adb(device, "shell", "input", "keyevent", "4")
         terlihat = ", ".join(sorted({it["text"].strip() for it in items
                                      if 400 < it["y"] < 1200 and it["text"].strip()}))
+        if not wajib:
+            # Bug app: opsi berubah/hilang. Simpan bukti (dropdown masih
+            # terbuka), catat, tutup popup, lalu lanjut tanpa menggagalkan lead.
+            tag = f"opsi-{prefixes[0].replace(' ', '-')}-{LEAD_ID or 'lead'}"
+            ak.simpan_bukti(device, tag, items)
+            catat_bug_opsi(prefixes[0], targets, terlihat, "kosong", device)
+            # BACK hanya kalau popup benar-benar terbuka; kalau tidak, BACK
+            # akan keluar dari form.
+            if popup:
+                ak.adb(device, "shell", "input", "keyevent", "4")
+            print(f"  PERINGATAN: opsi {targets} tidak ada pada "
+                  f"{prefixes[0]!r}; field dibiarkan kosong. "
+                  f"Yang terlihat: {terlihat or '-'}", file=sys.stderr)
+            if "*" in (lab.get("text") or ""):
+                # Field wajib app yang tidak bisa dibuka/diisi: jangan lanjut
+                # memotret/menekan Kirim (pasti ditolak) — tandai perlu manual.
+                print(f"BUG_FORM: field wajib {prefixes[0]!r} tidak bisa "
+                      f"dibuka/dipilih (app bug); lead perlu manual",
+                      file=sys.stderr)
+                raise SystemExit(20)
+            return "tidak ada"
+        # Tutup popup dengan back supaya tidak ada tap liar, lalu laporkan.
+        if popup:
+            ak.adb(device, "shell", "input", "keyevent", "4")
         raise SystemExit(
             f"GAGAL: opsi {targets} tidak ditemukan pada {prefixes[0]!r}. "
             f"Yang terlihat: {terlihat or '-'}"
@@ -402,6 +562,10 @@ def fill_dropdown(device: str, prefixes: tuple[str, ...], targets: list[str],
         raise SystemExit(
             f"GAGAL: {prefixes[0]!r} terbaca {baru!r}, seharusnya {dipilih!r}"
         )
+    if norm(dipilih) != norm(targets[0]):
+        print(f"  PERINGATAN: {prefixes[0]!r} memakai opsi cadangan "
+              f"{dipilih!r} (target {targets[0]!r} tidak ada).", file=sys.stderr)
+        catat_bug_opsi(prefixes[0], targets, baru, f"cadangan:{dipilih}", device)
     return "diisi"
 
 
@@ -427,6 +591,28 @@ def nilai_field(device: str, label: str) -> str | None:
             t = (nxt.get("text") or "").strip()
             if t:
                 return t
+        return ""
+    return None
+
+
+def nilai_field_awalan(device: str, awalan: str) -> str | None:
+    """Nilai field yang labelnya berawalan `awalan` (label OCR sering dipotong).
+
+    None = field tidak ada di form; "" = ada tapi kosong.
+    """
+    root = ak.dump_ui(device)
+    if root is None:
+        return None
+    nodes = list(root.iter("node"))
+    target = norm(awalan)
+    for i, n in enumerate(nodes):
+        teks = norm(n.get("text") or "")
+        if not teks or not teks.startswith(target):
+            continue
+        for nxt in nodes[i + 1:i + 6]:
+            nilai = (nxt.get("text") or "").strip()
+            if nilai:
+                return nilai
         return ""
     return None
 
@@ -470,13 +656,19 @@ def cek_wajib(device: str) -> dict:
     """Validasi field wajib sebelum Kirim (form Des 2026).
 
     Assignment ID & Homepass ID diisi app. Yang harus dipastikan automation:
-    Nama Depan, minimal 1 Foto Lokasi, dan Result. Result Info hanya dicatat
+    Nama Depan, Aspirasi Biaya (app menolak dengan "lengkapi field mandatory"
+    bila kosong), minimal 1 Foto Lokasi, dan Result. Result Info hanya dicatat
     karena read-only.
     """
     masalah = []
     nama = nilai_field(device, "Nama Depan")
     if not nama:
         masalah.append("Nama Depan kosong")
+    # Aspirasi Biaya ternyata wajib diisi app ("lengkapi field mandatory").
+    # Hanya diperiksa kalau field-nya memang ada (form lama).
+    aspirasi = nilai_field_awalan(device, "aspirasi biaya")
+    if aspirasi == "":
+        masalah.append("Aspirasi Biaya kosong")
     foto = hitung_foto_ui(device)
     if not foto:
         masalah.append(f"Foto Lokasi {foto or 0}/5")
@@ -507,6 +699,25 @@ def catat_bug_result_info(lead: str | None, device: str, nilai: str) -> None:
             f.write(f"{stamp},{lead or '?'},{nilai},{device}\n")
     except OSError as e:
         print(f"  gagal mencatat bug result info: {e}", file=sys.stderr)
+
+
+def catat_bug_opsi(field: str, target: list[str], terlihat: str,
+                   hasil: str, device: str) -> None:
+    """Catat opsi dropdown yang tidak ada/berubah ke CSV (bug app)."""
+    try:
+        BUG_OPSI_LOG.parent.mkdir(parents=True, exist_ok=True)
+        baru = not BUG_OPSI_LOG.exists()
+        with BUG_OPSI_LOG.open("a", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            if baru:
+                w.writerow(["waktu", "lead_id", "field", "target",
+                            "opsi_terlihat", "hasil", "perangkat"])
+            w.writerow([
+                datetime.datetime.now().isoformat(timespec="seconds"),
+                LEAD_ID or "?", field, "|".join(target), terlihat, hasil, device,
+            ])
+    except OSError as e:
+        print(f"  gagal mencatat bug opsi: {e}", file=sys.stderr)
 
 
 def status_result_info(device: str) -> str:
@@ -578,6 +789,9 @@ def main() -> None:
     ap.add_argument("--result", default=RESULT_TARGET)
     args = ap.parse_args()
 
+    global LEAD_ID
+    LEAD_ID = args.lead
+
     device = args.device
     items = scroll_to_top(device)
 
@@ -627,28 +841,39 @@ def main() -> None:
     hasil["layanan_field"] = prefix_layanan[0]
 
     if norm(layanan_aktual) == "yes":
+        # Field cabang Yes bersifat opsional saat Kirim (lihat cek_wajib);
+        # jangan gagalkan lead kalau app mengubah daftar opsinya.
+        if os.environ.get("RMP_PAUSE_DROPDOWN") == "1":
+            print("  [debug] berhenti 90 dtk sebelum dropdown 'pernah berlangganan'",
+                  file=sys.stderr)
+            time.sleep(90)
         hasil["pernah_xl"] = fill_dropdown(
-            device, ("apakah pernah berlangganan",), [args.pernah_xl]
+            device, ("apakah pernah berlangganan",), [args.pernah_xl],
+            wajib=False,
         )
         hasil["mengapa_berhenti"] = fill_dropdown(
             device, ("mengapa berhenti berlangganan",),
-            [args.mengapa_berhenti] + MENGAPA_ALIASES,
+            [args.mengapa_berhenti] + MENGAPA_ALIASES, wajib=False,
         )
         hasil["provider_ftth"] = fill_dropdown(
-            device, ("berlangganan layanan internet ftth",), [args.provider_ftth]
+            device, ("berlangganan layanan internet ftth",), [args.provider_ftth],
+            wajib=False,
         )
         hasil["kecepatan_ftth"] = fill_dropdown(
             device, ("kecepatan layanan internet ftth",),
-            [args.kecepatan_ftth] + KECEPATAN_ALIASES,
+            [args.kecepatan_ftth] + KECEPATAN_ALIASES, wajib=False,
         )
         hasil["biaya_ftth"] = fill_dropdown(
             device, ("biaya berlangganan internet ftth",),
-            [args.biaya_ftth] + BIAYA_ALIASES,
+            [args.biaya_ftth] + BIAYA_ALIASES, wajib=False,
         )
     elif prefix_layanan[0] == "apakah anda memiliki layanan":
-        # "Aspirasi Biaya" hanya ada di form lama.
+        # "Aspirasi Biaya" hanya ada di form lama. Tidak wajib saat Kirim,
+        # jadi jangan gagalkan lead kalau daftar opsi app berubah.
         hasil["aspirasi"] = fill_dropdown(
-            device, ("aspirasi biaya",), [args.aspirasi] + ASPIRASI_ALIASES
+            device, ("aspirasi biaya",),
+            [args.aspirasi] + ASPIRASI_ALIASES + ASPIRASI_CADANGAN,
+            wajib=False,
         )
 
     hasil["result"] = fill_dropdown(

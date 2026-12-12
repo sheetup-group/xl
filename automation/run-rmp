@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Satu perintah untuk menjalankan RMP (isi form + foto + Kirim).
+#
+# Pemakaian:
+#   ./run-rmp                 # 1 lead OPEN pertama (Pending Saya), langsung Kirim
+#   ./run-rmp 3               # 3 lead OPEN pertama (boleh juga -3 / --batas 3)
+#   ./run-rmp --no-kirim      # 1 lead, berhenti sebelum Kirim
+#   ./run-rmp 2 --no-kirim    # 2 lead, tanpa Kirim
+#   ./run-rmp LEAD-20261209-80263   # lead tertentu
+#   ./run-rmp --retry-gagal 1 # ulangi lead gagal 1x di akhir run (default 1)
+#   ./run-rmp --pakai-ulang   # diabaikan (foto selalu diputar otomatis)
+#   ./run-rmp --cek           # hanya cek prasyarat, tidak menjalankan
+#   DEVICE=emulator-5554 ./run-rmp
+#
+# Prasyarat: emulator menyala dengan kamera imagefile (./emulator-imagefile.sh)
+# dan MateLine sudah login (akun dengan MFA harus login manual dulu).
+set -uo pipefail
+
+FLOW_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$FLOW_DIR"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+export PATH="$FLOW_DIR/tools/shim:$PATH"
+PACKAGE="com.huawei.matelinex.mobile"
+SPLASH="$PACKAGE/com.huawei.mateline.uiframework.temp1.SplashActivity"
+
+tunggu_boot() {
+  for _ in $(seq 1 80); do
+    if adb get-state >/dev/null 2>&1; then
+      [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && return 0
+    fi
+    sleep 3
+  done
+  return 1
+}
+
+nyalakan_emulator() {
+  echo "Menyalakan emulator (kamera imagefile + DNS)..."
+  nohup ./emulator-imagefile.sh >/tmp/rmp-emulator-start.log 2>&1 &
+  tunggu_boot || { echo "GAGAL: emulator tidak selesai boot (lihat /tmp/rmp-emulator-start.log)"; return 1; }
+}
+
+# 0. Device: pakai yang tersambung, atau nyalakan emulator.
+DEV="${DEVICE:-$(adb devices | awk 'NR>1 && $2=="device"{print $1; exit}')}"
+if [ -z "$DEV" ]; then
+  nyalakan_emulator || exit 1
+  DEV="$(adb devices | awk 'NR>1 && $2=="device"{print $1; exit}')"
+fi
+[ -n "$DEV" ] || { echo "GAGAL: tidak ada device/emulator"; exit 1; }
+export DEVICE="$DEV"
+
+# 1. Kamera harus mode imagefile (kalau tidak, foto tidak akan muncul).
+if ! pgrep -f 'camera-back imagefile:' >/dev/null 2>&1; then
+  echo "Emulator tidak memakai -camera-back imagefile; restart..."
+  nyalakan_emulator || exit 1
+fi
+
+# 2. DNS emulator kadang rusak ("Unable to resolve host sg.teleows.com").
+if ! adb -s "$DEV" shell ping -c 1 -W 2 sg.teleows.com 2>/dev/null | grep -q "bytes from"; then
+  echo "DNS emulator gagal; restart emulator..."
+  nyalakan_emulator || exit 1
+fi
+
+# 3. Aplikasi harus jalan (untuk cek sesi).
+if ! adb -s "$DEV" shell pidof "$PACKAGE" >/dev/null 2>&1; then
+  adb -s "$DEV" shell am start -f 0x10008000 -n "$SPLASH" >/dev/null 2>&1
+  sleep 8
+fi
+
+BATAS=1
+KIRIM="${KIRIM:-1}"
+RETRY_GAGAL="${RETRY_GAGAL:-1}"
+CEK=0
+LEAD=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cek) CEK=1 ;;
+    --pakai-ulang) export FOTO_PAKAI_ULANG=1 ;;
+    --retry-gagal)
+      shift
+      [ $# -gt 0 ] || { echo "Nilai --retry-gagal kosong" >&2; exit 2; }
+      RETRY_GAGAL="$1" ;;
+    --retry-gagal=*) RETRY_GAGAL="${1#*=}" ;;
+    --batas|--jumlah|--limit)
+      shift
+      [ $# -gt 0 ] || { echo "Nilai $1 kosong" >&2; exit 2; }
+      BATAS="$1" ;;
+    --batas=*|--jumlah=*|--limit=*) BATAS="${1#*=}" ;;
+    -[0-9]*) BATAS="${1#-}" ;;
+    --no-kirim) KIRIM=0 ;;
+    --kirim) KIRIM=1 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    LEAD-*) LEAD="$1" ;;
+    *[!0-9]*) echo "Argumen tidak dikenal: $1 (pakai: ./run-rmp [jumlah] [--no-kirim] [--retry-gagal N])" >&2; exit 2 ;;
+    *) BATAS="$1" ;;
+  esac
+  shift
+done
+
+# 4. Sesi login harus sudah aktif (akun MFA tidak bisa login otomatis).
+STATUS="$(python3 tools/login.py status --device "$DEV" 2>/dev/null | tail -n1)"
+case "$STATUS" in
+  *'"logged_in": true'*) ;;
+  *) echo "GAGAL: MateLine belum login. Login manual dulu (termasuk MFA), lalu ulangi."
+     echo "Status: $STATUS"
+     exit 1 ;;
+esac
+
+# 5. XL Home hilang setiap login ulang; tambahkan lewat menu Add bila perlu.
+XL="$(python3 tools/login.py ensure-xl-home --device "$DEV" 2>/dev/null | tail -n1)"
+case "$XL" in
+  *'"xl_home": true'*) ;;
+  *) echo "PERINGATAN: XL Home belum bisa dipastikan ada; mencoba lanjut." >&2 ;;
+esac
+
+# 6. Di luar jadwal foto (10:00-22:00) pilih mode terdekat supaya tidak gagal.
+if [ -z "${FOTO_MODE:-}" ]; then
+  JAM_NOW="$(date +%H)"; MENIT_NOW="$(date +%M)"
+  TOTAL_MENIT=$((10#$JAM_NOW * 60 + 10#$MENIT_NOW))
+  if [ "$TOTAL_MENIT" -lt 600 ]; then
+    export FOTO_MODE=siang
+    echo "Di luar jadwal foto (10:00-22:00); memakai FOTO_MODE=siang."
+  elif [ "$TOTAL_MENIT" -gt 1320 ]; then
+    export FOTO_MODE=malam
+    echo "Di luar jadwal foto (10:00-22:00); memakai FOTO_MODE=malam."
+  fi
+fi
+
+# 7. Stok foto untuk mode saat ini harus ada.
+STOK="$(python3 -c '
+import os, sys
+sys.path.insert(0, "tools")
+import foto
+mode, folder = foto.resolve_schedule_folder(force_mode=os.environ.get("FOTO_MODE") or None)
+print(len(foto.image_files(folder)))
+')"
+if [ "${STOK:-0}" -le 0 ] 2>/dev/null; then
+  echo "GAGAL: tidak ada foto di folder Siang/Malam. Tambahkan foto dulu."
+  exit 1
+fi
+
+if [ "$CEK" = "1" ]; then
+  echo "OK: device=$DEV login=ya xl_home=$XL stok_foto=$STOK retry_gagal=$RETRY_GAGAL"
+  exit 0
+fi
+
+# 8. Jalankan alur RMP (lead gagal diulang otomatis oleh foto-semua.sh).
+if [ -n "$LEAD" ]; then
+  echo "RMP: lead $LEAD (KIRIM=$KIRIM, retry=$RETRY_GAGAL)"
+  KIRIM="$KIRIM" RETRY_GAGAL="$RETRY_GAGAL" ./rmp/foto-semua.sh --retry-gagal "$RETRY_GAGAL" "$LEAD"
+else
+  echo "RMP: $BATAS lead OPEN (KIRIM=$KIRIM, retry=$RETRY_GAGAL)"
+  KIRIM="$KIRIM" RETRY_GAGAL="$RETRY_GAGAL" ./rmp/foto-semua.sh --open --batas "$BATAS" --retry-gagal "$RETRY_GAGAL"
+fi

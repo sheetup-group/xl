@@ -76,5 +76,44 @@ class TestKameraVerifikasiKoordinat(unittest.TestCase):
         self.assertIn("tidak sesuai target", str(ctx.exception))
 
 
+class TestCariKolomFoto(unittest.TestCase):
+    LABEL = {"text": "Foto Lokasi (kamera) *", "x": 80, "y": 1400,
+             "w": 400, "h": 50}
+
+    def test_label_di_bawah_digeser_dulu_ke_atas(self):
+        bawah = dict(self.LABEL, y=1820)
+        with mock.patch.object(kamera, "ocr_items",
+                               side_effect=[[bawah], [self.LABEL]]), \
+             mock.patch.object(kamera, "adb") as adb, \
+             mock.patch.object(kamera, "hitung_foto",
+                               return_value=(0, self.LABEL)), \
+             mock.patch.object(kamera.time, "sleep"):
+            lab, count = kamera.cari_kolom_foto("emulator-5554")
+
+        self.assertEqual(lab["y"], 1400)
+        self.assertEqual(count, 0)
+        swipes = [c.args for c in adb.call_args_list if "swipe" in c.args]
+        self.assertTrue(swipes)
+
+    def test_mentok_gulir_turun_lalu_cari_ke_atas(self):
+        kosong = [{"text": "Nama Depan *", "x": 40, "y": 500,
+                   "w": 300, "h": 40}]
+        with mock.patch.object(kamera, "ocr_items",
+                               side_effect=[kosong, kosong, kosong, kosong,
+                                            [self.LABEL]]), \
+             mock.patch.object(kamera, "adb") as adb, \
+             mock.patch.object(kamera, "hitung_foto",
+                               return_value=(1, self.LABEL)), \
+             mock.patch.object(kamera.time, "sleep"):
+            lab, count = kamera.cari_kolom_foto("emulator-5554")
+
+        self.assertEqual(lab["y"], 1400)
+        self.assertEqual(count, 1)
+        swipes = [c.args for c in adb.call_args_list if "swipe" in c.args]
+        # minimal ada swipe ke bawah (1800 -> 1000) dan ke atas (1000 -> 1800)
+        self.assertTrue(any(a[5] == "1800" and a[7] == "1000" for a in swipes))
+        self.assertTrue(any(a[5] == "1000" and a[7] == "1800" for a in swipes))
+
+
 if __name__ == "__main__":
     unittest.main()

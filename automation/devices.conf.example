@@ -1,0 +1,9 @@
+# Daftar emulator yang dinyalakan device-launcher.sh
+# Format: <nama_avd> <port> [file_stage_kamera]
+# Port harus genap dan unik; serial adb menjadi emulator-<port>.
+#
+# Untuk device kedua, clone AVD dulu supaya login/data tidak berebut:
+#   ./avd-clone.sh pixel8_api35 pixel8_api35_b
+
+pixel8_api35      5554
+# pixel8_api35_b  5556

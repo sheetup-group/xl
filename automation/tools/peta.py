@@ -295,7 +295,7 @@ def muat_indeks():
 
 def simpan_indeks(idx):
     os.makedirs(os.path.dirname(PETA), exist_ok=True)
-    tmp = PETA + ".tmp"
+    tmp = f"{PETA}.tmp.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(idx, f, ensure_ascii=False, indent=1)
         f.write("\n")
@@ -376,9 +376,10 @@ def catat_peta_ui(device, langkah):
         "alur": langkah,
     }
     os.makedirs(os.path.dirname(PETA_UI), exist_ok=True)
-    with open(PETA_UI, "w", encoding="utf-8") as f:
+    tmp = f"{PETA_UI}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
-        f.write("\n")
+    os.replace(tmp, PETA_UI)
 
 
 # ---------------------------------------------------------------- navigasi
@@ -472,10 +473,12 @@ def navigasi(device, batas=60.0):
                 time.sleep(2.8)
                 continue
             tunggu_tile += 1
-            if tunggu_tile >= 6:
-                # Sama seperti alur Maestro: ketuk posisi tile LEAD di grid.
+            # Dashboard memuat statistik dulu, tile grid (POS/APARTMENT/…/LEAD)
+            # baru muncul setelah ±10-18 detik di WebView.
+            if tunggu_tile >= 22:
+                # Ketuk posisi tile LEAD di grid (kolom kanan baris tile).
                 lebar, tinggi = idx_layar(device)
-                x, y = int(lebar * 0.84), int(tinggi * 0.50)
+                x, y = int(lebar * 0.84), int(tinggi * 0.516)
                 print(f"Peta: tile LEAD tidak terbaca, ketuk titik ({x},{y})",
                       file=sys.stderr)
                 ak.adb(device, "shell", "input", "tap", str(x), str(y))
@@ -543,9 +546,12 @@ def buka(device, lead_id, hanya_open=False):
             idx = perbarui_peta(idx, device, daftar)
             urutan = list(idx.get("urutan") or [])
             if lead_id not in urutan:
-                ak.simpan_bukti(device, f"cari-{lead_id}",
-                                [(j["id"], j["status"]) for j in daftar])
-                sys.exit(f"GAGAL: {lead_id} tidak ditemukan di Pending Saya")
+                # Dump/indeks bisa parsial (daftar virtual atau baru di-refresh
+                # setelah submit) — jangan langsung menyerah. Keluar dari loop
+                # dan pindai OCR penuh (fallback di bawah).
+                print(f"Peta: {lead_id} belum ada di indeks; pindai penuh.",
+                      file=sys.stderr)
+                break
             continue
 
         if pos is None:

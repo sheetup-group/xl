@@ -65,12 +65,12 @@ class TestAttendance(unittest.TestCase):
     def test_schedule_guard_window_and_once_per_day(self):
         with tempfile.TemporaryDirectory() as tmp:
             state_file = Path(tmp) / "attendance-last-success.json"
-            t_in = datetime.datetime(2026, 12, 4, 7, 30, tzinfo=attendance.WIB_TZ)
-            t_start = datetime.datetime(2026, 12, 4, 7, 0, tzinfo=attendance.WIB_TZ)
-            t_end = datetime.datetime(2026, 12, 4, 8, 0, tzinfo=attendance.WIB_TZ)
-            t_before = datetime.datetime(2026, 12, 4, 6, 59, tzinfo=attendance.WIB_TZ)
-            t_after = datetime.datetime(2026, 12, 4, 8, 1, tzinfo=attendance.WIB_TZ)
-            t_next_day = datetime.datetime(2026, 12, 5, 7, 15, tzinfo=attendance.WIB_TZ)
+            t_in = datetime.datetime(2026, 12, 4, 8, 30, tzinfo=attendance.TZ_ABSEN)
+            t_start = datetime.datetime(2026, 12, 4, 9, 0, tzinfo=attendance.TZ_ABSEN)
+            t_end = datetime.datetime(2026, 12, 4, 9, 0, tzinfo=attendance.TZ_ABSEN)
+            t_before = datetime.datetime(2026, 12, 4, 7, 59, tzinfo=attendance.TZ_ABSEN)
+            t_after = datetime.datetime(2026, 12, 4, 9, 1, tzinfo=attendance.TZ_ABSEN)
+            t_next_day = datetime.datetime(2026, 12, 5, 8, 15, tzinfo=attendance.TZ_ABSEN)
 
             self.assertTrue(attendance.check_schedule_guard(now=t_start, state_file=state_file)[0])
             self.assertTrue(attendance.check_schedule_guard(now=t_in, state_file=state_file)[0])
